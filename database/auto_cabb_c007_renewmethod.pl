@@ -20,14 +20,23 @@ $arguments{'scaleonly'}=0;
 $arguments{'breaks'}='';
 $arguments{'fit-order'}=1;
 $arguments{'qusolve'}=0;
+$arguments{'qusolver'}="";
 $arguments{'noshift'}=0;
 $arguments{'nfbin'}=2;
 $arguments{'polsolve'}=0;
+$arguments{'vsolve'}=0;
 $arguments{'mfflux'}='';
-$arguments{'gpcal-interval'}=0.1;
+$arguments{'gpcal-interval'} = 0.1;
 $arguments{'mfcal-edge'} = 20;
+$arguments{'mfcal-interval'} = 0.1;
 $arguments{'elevation-overlap'} = 0;
 $arguments{'xyvary'} = 1;
+$arguments{'flagv'} = 0;
+$arguments{'circular'} = 0;
+$arguments{'boot-select'} = "";
+$arguments{'check-mosaic'} = 0;
+$arguments{'delaycal'} = 0;
+$arguments{'bandpass-interpolate'} = 0;
 for (my $i=0;$i<=$#ARGV;$i++){
     # strip off any trailing forward slashes
     $ARGV[$i]=~s/\/$//;
@@ -66,9 +75,14 @@ for (my $i=0;$i<=$#ARGV;$i++){
     } elsif ($ARGV[$i] eq "--qusolve") {
 	# Allow us to solve for QU.
 	$arguments{'qusolve'} = 1;
+    } elsif ($ARGV[$i] eq "--qusolver") {
+	# The source which will be the leakage solver.
+	$i++;
+	$arguments{'qusolver'} = $ARGV[$i];
     } elsif ($ARGV[$i] eq "--source") {
 	# Only reduce a single source.
 	$i++;
+	print "found source $ARGV[$i]\n";
 	$arguments{'source'} = $ARGV[$i];
     } elsif ($ARGV[$i] eq "--no-shift") {
 	# Don't allow the script to shift the source position.
@@ -92,14 +106,42 @@ for (my $i=0;$i<=$#ARGV;$i++){
 	# Change the edge parameter for mfcal.
 	$i++;
 	$arguments{'mfcal-edge'} = $ARGV[$i];
+    } elsif ($ARGV[$i] eq "--mfcal-interval") {
+	# Set the interval to use for mfcal.
+	$i++;
+	$arguments{'mfcal-interval'} = $ARGV[$i];
     } elsif ($ARGV[$i] eq "--elevation-overlap") {
 	# User wants to bootstrap within some elevation tolerance.
 	$i++;
 	$arguments{'elevation-overlap'} = $ARGV[$i];
     } elsif ($ARGV[$i] eq "--no-xyvary") {
 	# Don't allow xyvary in the gpcal stage for non-flux calibrators.
-	$i++;
 	$arguments{'xyvary'} = 0;
+    } elsif ($ARGV[$i] eq "--flag-v") {
+	# Use the Stokes V flagging routine as flagging.
+	$arguments{'flagv'} = 1;
+    } elsif ($ARGV[$i] eq "--boot-select") {
+	# Add a select criterion to the gpboot command.
+	$i++;
+	$arguments{'boot-select'} = $ARGV[$i];
+	$arguments{'boot-select'} =~ s/\"//g;
+    } elsif ($ARGV[$i] eq "--vsolve") {
+	# Allow us to solve for V.
+	$arguments{'vsolve'} = 1;
+    } elsif ($ARGV[$i] eq "--circular") {
+	# Do the right thing for a circular calibration.
+	$arguments{'circular'} = 1;
+    } elsif ($ARGV[$i] eq "--check-mosaic") {
+	# Check if we should flag the first cycle of a scan because
+	# it got on source late in a cycle of a mosaic (useful when
+	# operating with notsys.
+	$arguments{'check-mosaic'} = 1;
+    } elsif ($ARGV[$i] eq "--delaycal") {
+	# Enable solving for delays in mfcal.
+	$arguments{'delaycal'} = 1;
+    } elsif ($ARGV[$i] eq "--bandpass-interpolate") {
+	# Enable bandpass interpolation in mfcal.
+	$arguments{'bandpass-interpolate'} = 1;
     }
 }
 
@@ -118,6 +160,7 @@ if (!$arguments{'bandpasscal'}){
 my @reduce_list;
 my @flux_list;
 my @bandpass_list;
+my $reference_inttime = 0;
 open(LS,"-|")||exec "ls";
 while(<LS>){
     chomp;
@@ -200,6 +243,12 @@ if ($arguments{'scaleonly'}==0){
 	for (my $i=0;$i<=$#flux_list;$i++){
 	    my $this_freq=$flux_list[$i];
 	    $this_freq=~s/^.*\.(\d+)$/$1/;
+	    if ($arguments{'check-mosaic'} == 1) {
+		my $fvars = &get_vars($flux_list[$i]);
+		if ($fvars->{'inttime'} > $reference_inttime) {
+		    $reference_inttime = $fvars->{'inttime'};
+		}
+	    }
 	    my $rc=&calibrate($flux_list[$i],"gains",$arguments{'breaks'});
 	    if ($rc==0){
 		my $trc = 0;
@@ -274,11 +323,32 @@ if ($arguments{'scaleonly'}==0){
 	    }
 	}
     }
+
+# check if we do some polarisation calibration now
+    if ($arguments{'qusolve'} == 1 && $arguments{'qusolver'} ne "") {
+	for (my $i=0; $i<=$#reduce_list;$i++){
+	    my $this_freq=$reduce_list[$i];
+	    $this_freq=~s/^.*\.(\d+)$/$1/;
+	    if ($reduce_list[$i]=~/^$arguments{'qusolver'}/) {
+		my $rc=&calibrate($reduce_list[$i],"gains",$arguments{'breaks'});
+		if ($rc==0) {
+		    for (my $j=0;$j<=$#reduce_list;$j++) {
+			if (($j != $i) && ($reduce_list[$j]=~/\.$this_freq$/)) {
+			    &copy_calibration($reduce_list[$i], $reduce_list[$j]);
+			}
+		    }
+		}
+	    }
+	}
+    }
     
 # calibrate and flag the reduction list
     for (my $i=0;$i<=$#reduce_list;$i++){
 	if ($reduce_list[$i] =~ /^$arguments{'bandpasscal'}/) {
 	    next;
+	}
+	if ($arguments{'check-mosaic'} == 1) {
+	    &checkmosaic($reduce_list[$i], $reference_inttime);
 	}
 	my $rc=&calibrate($reduce_list[$i],"gains",$arguments{'breaks'});
 	if ($rc==0){
@@ -303,6 +373,101 @@ for (my $i=0;$i<=$#reduce_list;$i++){
     }
 }
 
+
+sub checkmosaic {
+    my $dataset = shift;
+    my $ref_inttime = shift;
+
+    my $cvars = &get_vars($dataset);
+
+    if ((lc($cvars->{'sctype'}) eq "mosaic") &&
+	($cvars->{'inttime'} < $ref_inttime)) {
+	print "DD mosaic inttime ".$cvars->{'inttime'}."s is less ".
+	    "than reference ".$ref_inttime."s\n";
+	# We need to flag this first cycle.
+	my $ival = ($ref_inttime / 2) / 60;
+	my $qvackcmd = "qvack vis=".$dataset." ".
+	    "interval=".$ival." force=0 mode=source";
+	&execute_miriad($qvackcmd);
+    }
+    
+}
+
+sub add2var {
+    my $stor = shift;
+    my $key = shift;
+    my $val = shift;
+
+    my $a = $val;
+    my @vs;
+    my $p = 0;
+    while (length($a) >= 13) {
+	my $b = substr $val, $p, 13;
+	$p += 13;
+	$a = substr $val, $p;
+	push @vs, $b;
+    }
+    if ($#vs >= 0) {
+	for (my $i = 0; $i <= $#vs; $i++) {
+	    push @{$stor->{$key}}, $vs[$i];
+	}
+    } else {
+	push @{$stor->{$key}}, $val;
+    }
+}
+
+sub get_vars {
+    my $dataset = shift;
+    
+    my $listcmd = "uvlist vis=".$dataset." options=var,full ".
+	"log=uvlist.log";
+    if (-e "uvlist.log") {
+	system "rm uvlist.log";
+    }
+    &execute_miriad($listcmd);
+
+    my %varvals;
+
+    my $curval = "";
+    my $accum = 0;
+    if (-e "uvlist.log") {
+	open(L, "uvlist.log");
+	while(<L>) {
+	    chomp;
+	    my $line = $_;
+	    if ($accum == 0) {
+		if ($line =~ /^Header/) {
+		    $accum = 1;
+		}
+	    } else {
+		$line =~ s/\s*?\:\s*/:/g;
+		my @els = split(/\s+/, $line);
+		for (my $i = 0; $i <= $#els; $i++) {
+		    if ($els[$i] =~ /^(.*?)\:(.*)$/) {
+			if ($curval ne $1) {
+			    $curval = $1;
+			    $varvals{$curval} = [];
+			    &add2var(\%varvals, $curval, $2);
+			} else {
+			    &add2var(\%varvals, $curval, $2);
+			}
+		    } elsif ($curval ne "") {
+			&add2var(\%varvals, $curval, $els[$i]);
+		    }
+		}
+	    }
+	}
+	close(L);
+    }
+    
+    foreach my $k (keys %varvals) {
+	if ($#{$varvals{$k}} == 0) {
+	    $varvals{$k} = $varvals{$k}->[0];
+	}
+    }
+
+    return \%varvals;
+}
 
 sub is_planet {
     my ($dataset)=@_;
@@ -524,6 +689,18 @@ sub bootstrap_scale {
 	}
     }
 
+    if ($arguments{'boot-select'} ne "") {
+	# The user only wants to use some subset of the data to do the scaling.
+	if ($tselect eq "") {
+	    # This is the only applicable selection.
+	    $tselect = "\"select=".$arguments{'boot-select'}."\"";
+	} else {
+	    # We have to add it on to the end of the time selection.
+	    $tselect =~ s/\"//g;
+	    $tselect = "\"".$tselect.",".$arguments{'boot-select'}."\"";
+	}
+    }
+
     my $scale_command="gpboot vis=".$scale_destination.
 	" cal=".$scale_source." ".$tselect;
     &execute_miriad($scale_command);
@@ -533,7 +710,7 @@ sub copy_calibration {
     my ($in_dataset,$out_dataset)=@_;
 
     my $tolerance_command="puthd in=".$in_dataset."/interval ".
-	"value=2";
+	"value=4";
     &execute_miriad($tolerance_command);
 
     my $copy_command="gpcopy vis=".$in_dataset." out=".$out_dataset;
@@ -581,8 +758,8 @@ sub calibrate {
 
     my $options;
     my $command;
-    my $interval=0.1;
-    my $refant=$arguments{'refant'};
+    my $interval = $arguments{'mfcal-interval'};
+    my $refant = $arguments{'refant'};
     my $c = 1;
     while ($c > 0) {
 	if ($mode eq "bandpass" && $c == 1){
@@ -597,9 +774,22 @@ sub calibrate {
 		$c++;
 	    }
 	    $command .= " interval=".$interval;
+	    if ($arguments{'delaycal'} == 1) {
+		$options = "delay";
+	    }
+	    if ($arguments{'bandpass-interpolate'} == 1) {
+		if ($options ne "") {
+		    $options .= ",";
+		}
+		$options .= "interpolate";
+	    }
+#	    if ($options ne "") {
+#		$command .= " options=".$options;
+#	    }
 	} elsif ($mode eq "gains" || $c > 1){
 	    $command="gpcal nfbin=".$arguments{'nfbin'};
-	    if ($arguments{'xyvary'} == 1) {
+	    if ($arguments{'xyvary'} == 1 &&
+		$arguments{'circular'} == 0) {
 	    	$options="xyvary";
 	    } else {
 	        $options="linear";
@@ -608,8 +798,17 @@ sub calibrate {
 		if ($arguments{'qusolve'} == 1) {
 		    $options.=",qusolve";
 		}
-		if ($arguments{'polsolve'} == 0) {
+		if ($arguments{'polsolve'} == 0 ||
+		    ($arguments{'qusolver'} ne "" &&
+		    $dataset !~ /$arguments{'qusolver'}/ &&
+		    $arguments{'qusolve'} == 1)) {
 		    $options.=",nopol";
+		}
+		if ($arguments{'vsolve'} == 1) {
+		    $options.=",vsolve";
+		}
+		if ($arguments{'circular'} == 1) {
+		    $options.=",xyref,polref";
 		}
 	    }
 	    $c = 0;
@@ -651,15 +850,22 @@ sub autoflag {
 	    return -1;
 	}
     }
-    
-    my @flag_stokes=("xx,yy","yy,xx");
+
+    if ($arguments{'flagv'} == 0) {
+	my @flag_stokes=("xx,yy","yy,xx");
 #    my $autoflag_command="mirflag vis=".$dataset.
 #	" options=amp,medsed,short";
-    my $autoflag_command="pgflag vis=".$dataset.
-	" \"command=<b\" device=/null options=nodisp";
-    for (my $i=0;$i<=$#flag_stokes;$i++){
-	&execute_miriad($autoflag_command." stokes=".
-			$flag_stokes[$i]);
+	my $autoflag_command="pgflag vis=".$dataset.
+	    " \"command=<b\" device=/null options=nodisp";
+	for (my $i=0;$i<=$#flag_stokes;$i++){
+	    &execute_miriad($autoflag_command." stokes=".
+			    $flag_stokes[$i]);
+	}
+    } else {
+	my $autoflag_command = "pgflag stokes=i,q,u,v ".
+	    "flagpar=8,5,5,3,6,3 \"command=<b\" options=nodisp ".
+	    "vis=".$dataset;
+	&execute_miriad($autoflag_command);
     }
     return 0;
 }

@@ -5,7 +5,9 @@ use Data::Dumper;
 use CalDBkaputar;
 use CalDB;
 use POSIX;
+use Scalar::Util qw(looks_like_number);
 use strict;
+use JSON;
 # Script to measure flux densities for C007 project. Does not
 # actually measure flux densities, but rather uses uvfmeas to
 # fit a model to each source.
@@ -30,6 +32,7 @@ $arguments{'update-changelog'} = 1;
 $arguments{'public'} = 1;
 $arguments{'keep-plots'} = 0;
 $arguments{'self-calibrated'} = 1;
+$arguments{'project-code'} = "";
 for (my $i=0; $i<=$#ARGV; $i++) {
     if ($ARGV[$i] eq "--fit-order") {
 	# The order of the fit used in uvfmeas.
@@ -76,6 +79,9 @@ for (my $i=0; $i<=$#ARGV; $i++) {
     } elsif ($ARGV[$i] eq "--not-self-calibrated") {
 	# Label these measurements as not self-calibrated.
 	$arguments{'self-calibrated'} = 0;
+    } elsif ($ARGV[$i] eq "--project-code") {
+	$i++;
+	$arguments{'project-code'} = $ARGV[$i];
     }
 }
 
@@ -121,6 +127,9 @@ for (my $i=0; $i<=$#sets; $i++) {
 	}
 	push @{$epoch{'project_codes'}}, &get_project_code($sets[$i]);
 	$epoch{'project_code'} = &project_mode($epoch{'project_codes'});
+	if ($arguments{'project-code'} ne "") {
+	    $epoch{'project_code'} = $arguments{'project-code'};
+	}
 
 	my %closure_phase = &measure_closure_phase($sets[$i]);
 	if (!defined $sources{$set_info{'source'}->{'name'}}) {
@@ -148,6 +157,10 @@ if ($arguments{'measure-fluxes'} == 1) {
 	$sources{$src}->{'flux_density'} =
 	    &flux_density_fit($sources{$src}->{'sets'},
 			      $arguments{'keep-plots'});
+	if (!defined $sources{$src}->{'flux_density'}) {
+	    # Delete this source.
+	    delete $sources{$src};
+	}
     }
 }
 
@@ -185,9 +198,21 @@ if ($arguments{'remeasure-epoch'} > -1) {
 }
 
 if (!$arguments{'update-db'}) {
-    print Dumper(%sources);
-    print Dumper(%epoch);
-    print Dumper(%change_summary);
+    #print Dumper(%sources);
+    #print Dumper(%epoch);
+    #print Dumper(%change_summary);
+    my $sources_json = encode_json \%sources;
+    my $epoch_json = encode_json \%epoch;
+    my $change_summary_json = encode_json \%change_summary;
+    open(S, ">sources.json");
+    print S $sources_json."\n";
+    close(S);
+    open(E, ">epoch.json");
+    print E $epoch_json."\n";
+    close(E);
+    open(C, ">change_summary.json");
+    print C $change_summary_json."\n";
+    close(C);
 } else {
     # Now stick it all into the database.
     print "MM Inserting data into ATCA Calibrator database...\n";
@@ -247,6 +272,27 @@ if (!$arguments{'update-db'}) {
 	$ds++;
 	print "MM Source: ". $src." (".$ds." / ".($#allsrc + 1).")\n";
 	my $measurement;
+
+	# Check first that the measurements made for this source make sense.
+	my $allnums =
+	    (looks_like_number($sources{$src}->{'flux_density'}->{'amplitude'}->{'vector_average'}) &&
+	     looks_like_number($sources{$src}->{'flux_density'}->{'amplitude'}->{'scalar_average'}) &&
+	     looks_like_number($sources{$src}->{'flux_density'}->{'fit'}->{'scatter'}) &&
+	     looks_like_number($sources{$src}->{'flux_density'}->{'phase'}->{'vector_average'}) &&
+	     looks_like_number($sources{$src}->{'flux_density'}->{'fit'}->{'ks_d'}) &&
+	     looks_like_number($sources{$src}->{'flux_density'}->{'fit'}->{'ks_prob'}) &&
+	     looks_like_number($sources{$src}->{'flux_density'}->{'fit'}->{'reduced_chisquare'}));
+	if ($allnums) {
+	    for (my $i = 0; $i <= $#{$sources{$src}->{'flux_density'}->{'fit'}->{'coefficients'}}; $i++) {
+		$allnums = $allnums &&
+		    looks_like_number($sources{$src}->{'flux_density'}->{'fit'}->{'coefficients'}->[$i]);
+	    }
+	}
+	if (!$allnums) {
+	    print "EE Source ".$src." has non-numeric values, skipping.\n";
+	    
+	    next;
+	}
 	if ($arguments{'remeasure-epoch'} == -1) {
 	    $measurement = $epoch->add_to_measurements(
 		{
@@ -381,10 +427,13 @@ sub get_project_code {
     while(<F>) {
 	chomp;
 	my $line = $_;
-	if ($line =~ /.*name\s\s\s\s\:([^\s]*)/) {
+	#if ($line =~ /.*name\s\s\s\s\:([^\s]*)/) {
+	#    $pcode = $1;
+#	#    print "DD code = $1\n";
+	#    $pcode =~ s/.*?\.(.*?)$/$1/;
+	#}
+	if ($line =~ /.*project\s:([^\s]*)/) {
 	    $pcode = $1;
-#	    print "DD code = $1\n";
-	    $pcode =~ s/.*?\.(.*?)$/$1/;
 	}
     }
     close(F);
@@ -567,7 +616,14 @@ sub flux_density_fit {
 	    }
 	    close(F);
 	}
-	push @rvs, \%rv;
+
+	# Do a check.
+	if (($rv{'amplitude'}->{'vector_average'} eq "NaN") ||
+	    ($rv{'amplitude'}->{'scaler_average'} eq "NaN")) {
+	    print " Found invalid values for source!\n";
+	} else {
+	    push @rvs, \%rv;
+	}
     }
 
     my ($minscatter, $minsi);
@@ -607,6 +663,10 @@ sub measure_closure_phase {
 	    $rv{'closure_phase'}->{'measured_rms'} = $els[$#els];
 	} elsif ($els[0] eq "Theoretical") {
 	    $rv{'closure_phase'}->{'theoretical_rms'} = $els[$#els];
+	    if ($rv{'closure_phase'}->{'theoretical_rms'} =~ /\(degrees\)\:(.*)$/) {
+		# The number is too big and there is no space.
+		$rv{'closure_phase'}->{'theoretical_rms'} = $1;
+	    }
 	}
     }
 
@@ -717,7 +777,7 @@ sub load_configurations {
 	return;
     }
 
-    open(ARRAYS, "/n/ste616/src/configuration_stations.file");
+    open(ARRAYS, "/u/ste616/src/configuration_stations.file");
     while(<ARRAYS>) {
 	chomp;
 	push @configuration_strings, $_;
