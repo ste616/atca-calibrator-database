@@ -275,17 +275,20 @@ if (!$arguments{'update-db'}) {
 
 	# Check first that the measurements made for this source make sense.
 	my $allnums =
-	    (looks_like_number($sources{$src}->{'flux_density'}->{'amplitude'}->{'vector_average'}) &&
-	     looks_like_number($sources{$src}->{'flux_density'}->{'amplitude'}->{'scalar_average'}) &&
-	     looks_like_number($sources{$src}->{'flux_density'}->{'fit'}->{'scatter'}) &&
-	     looks_like_number($sources{$src}->{'flux_density'}->{'phase'}->{'vector_average'}) &&
-	     looks_like_number($sources{$src}->{'flux_density'}->{'fit'}->{'ks_d'}) &&
-	     looks_like_number($sources{$src}->{'flux_density'}->{'fit'}->{'ks_prob'}) &&
-	     looks_like_number($sources{$src}->{'flux_density'}->{'fit'}->{'reduced_chisquare'}));
+	    (is_finite_number($sources{$src}->{'flux_density'}->{'amplitude'}->{'vector_average'}) &&
+	     is_finite_number($sources{$src}->{'flux_density'}->{'amplitude'}->{'scalar_average'}) &&
+	     is_finite_number($sources{$src}->{'flux_density'}->{'fit'}->{'scatter'}) &&
+	     is_finite_number($sources{$src}->{'flux_density'}->{'phase'}->{'vector_average'}) &&
+	     is_finite_number($sources{$src}->{'flux_density'}->{'fit'}->{'ks_d'}) &&
+	     is_finite_number($sources{$src}->{'flux_density'}->{'fit'}->{'ks_prob'}) &&
+	     is_finite_number($sources{$src}->{'flux_density'}->{'fit'}->{'reduced_chisquare'}));
 	if ($allnums) {
-	    for (my $i = 0; $i <= $#{$sources{$src}->{'flux_density'}->{'fit'}->{'coefficients'}}; $i++) {
-		$allnums = $allnums &&
-		    looks_like_number($sources{$src}->{'flux_density'}->{'fit'}->{'coefficients'}->[$i]);
+	    my $coeffs = $sources{$src}->{'flux_density'}->{'fit'}->{'coefficients'};
+	    for (my $i = 0; $i <= $#{$coeffs}; $i++) {
+		# Keep the trailing "log" tag stored in fluxdensity_fit_coeff,
+		# but do not reject it as non-numeric.
+		next if ($i == $#{$coeffs} && $coeffs->[$i] eq "log");
+		$allnums = $allnums && is_finite_number($coeffs->[$i]);
 	    }
 	}
 	if (!$allnums) {
@@ -619,7 +622,7 @@ sub flux_density_fit {
 
 	# Do a check.
 	if (($rv{'amplitude'}->{'vector_average'} eq "NaN") ||
-	    ($rv{'amplitude'}->{'scaler_average'} eq "NaN")) {
+	    ($rv{'amplitude'}->{'scalar_average'} eq "NaN")) {
 	    print " Found invalid values for source!\n";
 	} else {
 	    push @rvs, \%rv;
@@ -640,6 +643,11 @@ sub flux_density_fit {
     }
 
     return $rvs[$minsi];
+}
+
+sub is_finite_number {
+    my $v = shift;
+    return defined($v) && looks_like_number($v) && ($v !~ /inf|nan/i);
 }
 
 sub measure_closure_phase {
