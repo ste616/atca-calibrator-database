@@ -251,7 +251,6 @@ def main(args):
                 ly = oly
                 hl = ohl
     
-=======
 
     if (args.top_mjd):
         xmg, ymg = ax2.margins()
@@ -262,7 +261,6 @@ def main(args):
         xmg, ymg = ax.margins()
         ax.margins(x=xmg + 0.05)
         
->>>>>>> e2500c22492e1f079687a1abc8ac8af995ecc4f2
     fig.set_size_inches(11.69, 8.27)
     if (not args.top_mjd):
         ax.legend(bbox_to_anchor=(0., 1.01, 1., .102), loc=3, fontsize=15,

@@ -1,4 +1,4 @@
-#!/usr/bin/perl
+#!/usr/bin/perl -wT
 
 use lib '/n/ste616/usr/lib/perl5/lib/perl5';
 use CalDBweb;
@@ -36,7 +36,11 @@ my %quality =
 my @months = ( 'JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN',
 	       'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC' );
 
-my $action = $input{'action'};
+my ($nchanges, $source, $band, $radius, $mode, $epochid, $position);
+my ($rarange, $decrange, $fluxlimit, $fluxlimitband, $allownomeasurements);
+my ($projectcode, $showall, $ctype, $radec, $theta, $flimit, $frequencies, $mjd);
+
+my $action = &sanitise_input($input{'action'});
 #$action = "info";
 #$input{'source'} = "j0321-3711";
 #$action="names";
@@ -67,140 +71,204 @@ my $action = $input{'action'};
 #$input{'flimit'} = 0.125;
 #$input{'frequencies'} = "2100,2100";
 
-if (!$input{'mode'} || $input{'mode'} ne "cals") {
-    print $in->header('text/json');
+if (defined $input{'mode'}) {
+    $mode = &sanitise_input($input{'mode'});
+}
+if (!$mode || $mode ne "cals") {
+    print $in->header(-type => 'text/json',
+	-access_control_allow_origin => '*');
 }
 
 my %output;
 
+
+# Do our sanitisations.
+if (defined $input{'source'}) {
+    $source = &sanitise_input($input{'source'});
+}
+if (defined $input{'nchanges'}) {
+    $nchanges = &sanitise_numeric_input($input{'nchanges'});
+}
+if (defined $input{'band'}) {
+    $band = &sanitise_input($input{'band'});
+}
+if (defined $input{'radius'}) {
+    $radius = &sanitise_numeric_input($input{'radius'});
+}
+if (defined $input{'epoch_id'}) {
+    $epochid = &sanitise_numeric_input($input{'epoch_id'});
+}
+if (defined $input{'position'}) {
+    $position = &sanitise_input($input{'position'});
+}
+if (defined $input{'rarange'}) {
+    $rarange = &sanitise_input($input{'rarange'});
+}
+if (defined $input{'decrange'}) {
+    $decrange = &sanitise_input($input{'decrange'});
+}
+if (defined $input{'flux_limit'}) {
+    $fluxlimit = &sanitise_numeric_input($input{'flux_limit'});
+}
+if (defined $input{'flux_limit_band'}) {
+    $fluxlimitband = &sanitise_input($input{'flux_limit_band'});
+}
+if (defined $input{'allow_no_measurements'}) {
+    $allownomeasurements = &sanitise_numeric_input($input{'allow_no_measurements'});
+}
+if (defined $input{'showall'}) {
+    $showall = &sanitise_numeric_input($input{'showall'});
+}
+if (defined $input{'projectcode'}) {
+    $projectcode = &sanitise_input($input{'projectcode'});
+}
+if (defined $input{'type'}) {
+    $ctype = &sanitise_input($input{'type'});
+}
+if (defined $input{'radec'}) {
+    $radec = &sanitise_input($input{'radec'});
+}
+if (defined $input{'theta'}) {
+    $theta = &sanitise_numeric_input($input{'theta'});
+}
+if (defined $input{'flimit'}) {
+    $flimit = &sanitise_numeric_input($input{'flimit'});
+}
+if (defined $input{'frequencies'}) {
+    $frequencies = &sanitise_input($input{'frequencies'});
+}
+if (defined $input{'mjd'}) {
+    $mjd = &sanitise_numeric_input($input{'mjd'});
+}
+
 if ($action && $action eq 'info') {
-    if (!$input{'source'}) {
+    if (!$source) {
 	$output{'error'} = "No source specified.";
     } else {
-	%output = &get_information($input{'source'});
+	%output = &get_information($source);
     }
 } elsif ($action && $action eq 'names') {
     %output = &get_calibrator_names();
 } elsif ($action && $action eq "changes") {
-    %output = &get_recent_changes($input{'nchanges'});
+    %output = &get_recent_changes($nchanges);
 } elsif ($action && $action eq "band_fluxdensity") {
-    if (!$input{'source'} ||
-	!$input{'band'}) {
+    if (!$source ||
+	!$band) {
 	$output{'error'} = "No source or band specified.";
     } else {
-	%output = &get_band_fluxdensity($input{'source'}, $input{'band'});
+	%output = &get_band_fluxdensity($source, $band);
     }
 } elsif ($action && $action eq "band_quality") {
-    if (!$input{'source'} ||
-	!$input{'band'}) {
+    if (!$source ||
+	!$band) {
 	$output{'error'} = "No source or band specified.";
     } else {
-	%output = &get_band_quality($input{'source'}, $input{'band'});
+	%output = &get_band_quality($source, $band);
     }
 } elsif ($action && $action eq "band_timeseries") {
-    if (!$input{'source'} ||
-	!$input{'band'}) {
+    if (!$source ||
+	!$band) {
 	$output{'error'} = "No source or band specified.";
     } else {
-	%output = &get_band_timeseries($input{'source'}, $input{'band'});
+	%output = &get_band_timeseries($source, $band);
     }
 } elsif ($action && $action eq "band_uvpoints") {
-    if (!$input{'source'} ||
-	!$input{'band'}) {
+    if (!$source ||
+	!$band) {
 	$output{'error'} = "No source or band specified.";
     } else {
-	%output = &get_band_uvpoints($input{'source'}, $input{'band'});
+	%output = &get_band_uvpoints($source, $band);
     }
 } elsif ($action && $action eq "search") {
-    if ((!$input{'position'} ||
-	 !$input{'radius'}) &&
-	(!$input{'rarange'} ||
-	 !$input{'decrange'})) {
+    if ((!$position ||
+	 !$radius) &&
+	(!$rarange ||
+	 !$decrange)) {
 	$output{'error'} = "No search parameters specified.";
     } else {
-	if (!defined $input{'allow_no_measurements'}) {
-	    $input{'allow_no_measurements'} = 1;
+	if (!defined $allownomeasurements) {
+	    $allownomeasurements = 1;
 	}
-	%output = &find_calibrators($input{'position'}, $input{'radius'},
-				    $input{'rarange'}, $input{'decrange'},
-				    $input{'flux_limit'}, $input{'flux_limit_band'},
-				    $input{'allow_no_measurements'}, 0);
+	%output = &find_calibrators($position, $radius,
+				    $rarange, $decrange,
+				    $fluxlimit, $fluxlimitband,
+				    $allownomeasurements, 0);
     }
 } elsif ($action && $action eq "epochs") {
     my %options;
-    if ($input{'projectcode'}) {
-	$options{'project'} = $input{'projectcode'};
+    if ($projectcode) {
+	$options{'project'} = $projectcode;
     }
-    if ($input{'showall'}) {
-	$options{'all'} = $input{'showall'};
+    if ($showall) {
+	$options{'all'} = $showall;
     }
     %output = &get_epoch_list(\%options);
 } elsif ($action && $action eq "epoch_summary") {
-    if (!$input{'epoch_id'}) {
+    if (!$epochid) {
 	$output{'error'} = "No epoch ID specified.";
     } else {
-	%output = &get_epoch_summary($input{'epoch_id'});
+	%output = &get_epoch_summary($epochid);
     }
 } elsif ($action && $action eq "epoch_details") {
-    if (!$input{'epoch_id'}) {
+    if (!$epochid) {
 	$output{'error'} = "No epoch ID specified.";
     } else {
 	my %options;
-	if ($input{'showall'}) {
-	    $options{'all'} = $input{'showall'};
+	if ($showall) {
+	    $options{'all'} = $showall;
 	}
-	%output = &get_epoch_data($input{'epoch_id'}, \%options);
+	%output = &get_epoch_data($epochid, \%options);
     }
 } elsif ($action && $action eq "source_all_details") {
-    if (!$input{'source'}) {
+    if (!$source) {
 	$output{'error'} = "No source specified.";
     } else {
-	%output = &get_all_source_details($input{'source'});
+	%output = &get_all_source_details($source);
     }
-} elsif ($input{'mode'} && $input{'mode'} eq "cals") {
+} elsif ($mode && $mode eq "cals") {
     # A request from the web scheduler.
     
     print "Content-type: text/xml\n";
-    print "\n<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?>\n";
+    print "\n<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n";
     print "<caltable>\n";
     print "<heading>The following table gives calibrator sources near ".
-	$input{'radec'}.". Note that the presence of a source in this table ".
+	$radec.". Note that the presence of a source in this table ".
 	"does not necessarily mean it is a good calibrator for your purposes. ".
 	"Please click on the link of a prospective calibrator to check its ".
 	"suitability. Flux densities should be taken as a guide only. The ".
 	"fluxes are taken from a variety of sources of differing accuracy. ".
 	"Calibrator fluxes are often variable, perhaps significantly so.</heading>\n";
     # Convert Galactic coordinates into J2000 if required.
-    if ($input{'type'} eq "galactic") {
-	my @posels = split(/\,/, $input{'radec'});
+    if (($ctype) && ($ctype eq "galactic")) {
+	my @posels = split(/\,/, $radec);
 	my $plong = str2turn($posels[0], 'D');
 	my $plat = str2turn($posels[1], 'D');
 	my ($ora, $odec) = coord_convert($plong, $plat, 6, 4);
 	my $sra = turn2str($ora, 'H', 1);
 	my $sdec = turn2str($odec, 'D', 1);
-	$input{'radec'} = "$sra,$sdec";
+	$radec = "$sra,$sdec";
     }
 
-    &get_scheduler_info($input{'radec'}, $input{'theta'},
-			$input{'flimit'}, $input{'frequencies'});
+    &get_scheduler_info($radec, $theta,
+			$flimit, $frequencies);
     print "</caltable>\n";
     exit;
 } elsif ($action && $action eq "source_band_nearest") {
-    if (!$input{'source'}) {
+    if (!$source) {
 	$output{'error'} = "No source specified.";
-    } elsif (!$input{'mjd'}) {
+    } elsif (!$mjd) {
 	$output{'error'} = "No reference MJD specified.";
-    } elsif (!$input{'band'}) {
+    } elsif (!$band) {
 	$output{'error'} = "No frequency band specified.";
     } else {
-	%output = &get_date_flux_models($input{'source'}, $input{'mjd'}, 
-					$input{'band'});
+	%output = &get_date_flux_models($source, $mjd, 
+					$band);
     }
 } elsif ($action && $action eq "source_quality") {
-    if (!$input{'source'}) {
+    if (!$source) {
 	$output{'error'} = "No source specified.";
     } else {
-	%output = &get_source_quality($input{'source'});
+	%output = &get_source_quality($source);
     }
 }
 
@@ -760,16 +828,26 @@ sub get_band_fluxdensity {
 	'public' => 1,
 	{ 'order_by' => 'observation_mjd_start DESC' });
     my $latest_measid = $latest_measurement->next;
-    my @fluxes = $latest_measid->fluxdensities();
+    my @fluxes;
     my %output = ( 'fluxdensity_coefficients' => [],
 		   'fluxdensity_scatter' => 0,
 		   'source_name' => $source,
 		   'frequency_band' => $band );
-    my @cs = split(/\,/, $fluxes[0]->fluxdensity_fit_coeff);
+    if (defined $latest_measid) {
+	@fluxes = $latest_measid->fluxdensities();
+	$output{'observation_mjd'} = ($latest_measid->observation_mjd_start +
+				      $latest_measid->observation_mjd_end) / 2;
+    } else {
+	$output{'observation_mjd'} = 0.0;
+    }
+    my @cs;
+    if ($#fluxes >= 0) {
+	@cs = split(/\,/, $fluxes[0]->fluxdensity_fit_coeff);
+	$output{'fluxdensity_scatter'} = $fluxes[0]->fluxdensity_fit_scatter;
+    } else {
+	$output{'fluxdensity_scatter'} = 0;
+    }
     $output{'fluxdensity_coefficients'} = \@cs;
-    $output{'fluxdensity_scatter'} = $fluxes[0]->fluxdensity_fit_scatter;
-    $output{'observation_mjd'} = ($latest_measid->observation_mjd_start +
-				  $latest_measid->observation_mjd_end) / 2;
 
     return %output;
 }
@@ -1043,4 +1121,39 @@ sub freq2band {
     } else {
 	return "3mm";
     }
+}
+
+sub sanitise_input {
+    my $u = shift;
+    # We make sure bad characters don't get in here.
+    my $goodchars = qr/[a-zA-Z0-9\:\+\-\_\,\.]/;
+    my $badchars = qr/[^a-zA-Z0-9\:\+\-\_\,\.]/;
+
+    $u =~ s/$badchars//g;
+
+    if ($u =~ /$(goodchars)/) {
+	$u = $1;
+    }
+
+    # Put in a length limit of 40 characters.
+    if (length($u) > 40) {
+	# This is bad and we kill it.
+	$u = "";
+    }
+    
+    return $u;
+}
+
+sub sanitise_numeric_input {
+    my $n = shift;
+
+    # First, sanitise like before.
+    my $u = &sanitise_input($n);
+
+    # Now ensure it is a number.
+    if ($u =~ /^(\d+)$/) {
+	$u = $1 + 0;
+    }
+
+    return $u;
 }
