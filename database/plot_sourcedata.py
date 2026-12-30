@@ -5,7 +5,7 @@ import numpy as np
 import argparse
 import sys
 import math
-from astropy.time import Time
+from astropy.time import Time,TimeDelta
 
 def fluxModel2Density(model, frequency):
     # Evaluate the flux density model "model" at the frequency
@@ -97,6 +97,13 @@ def main(args):
 
     symbols = [ "o", "^", "s", "D", "*", "h" ]
     colours = [ "blue", "green", "red", "orange", "magenta", "black" ]
+
+    cache_band = []
+    cache_date = []
+    cache_mjd = []
+    cache_freq = []
+    cache_flux = []
+    cache_dflux = []
     
     for e in xrange(0, len(args.freq)):
         ef = float(args.freq[e])
@@ -131,6 +138,9 @@ def main(args):
                     pu = "Jy"
 
             # Get rid of the bad epochs.
+            if len(dtimes) == 0:
+                # Skip ahead.
+                continue
             adtimes = dtimes.datetime
             adtimes = np.delete(adtimes, remeps, 0)
             atimes = np.delete(np.array(times), remeps, 0)
@@ -138,7 +148,7 @@ def main(args):
             if (args.top_mjd):
                 # Make a top x-axis with MJD showing.
                 ax2.plot(atimes, y, symbols[e], markersize=8)
-                ax2.cla()
+                #ax2.cla()
             if (args.plot_uncertainties):
                 yu = np.delete(uncertainties, remeps, 0)
 
@@ -147,7 +157,15 @@ def main(args):
                             markersize=8)
             else:
                 ax.plot(adtimes, y, symbols[e], color=colours[e], label="%.1f MHz" % ef, markersize=8)
-            
+            # Cache these values for later saving.
+            for i in xrange(0, len(y)):
+                cache_band.append(bn)
+                cache_freq.append(args.freq[e])
+                cache_date.append(adtimes[i])
+                cache_mjd.append(atimes[i])
+                cache_flux.append(y[i])
+                cache_dflux.append(yu[i])
+                
             # Calculate the average.
             mn = np.mean(y);
             print "Mean %s at %.1f MHz = %.3f %s (%d points)" % (pt, ef, mn, pu, len(y))
@@ -168,11 +186,73 @@ def main(args):
     ax2.margins(x=xmg + 0.05)
     #if (args.top_mjd):
     #    plt.margins(x=0.)
-
+    # Add annotation arrows now.
+    # Get the y-axis range.
+    yy = ax.get_ylim()
+    dy = yy[1] - yy[0]
+    ty = yy[1] - 0.05 * dy
+    ly = -0.2 * dy
+    hl = -ly / 3.
+    if args.upside_down:
+        ty = yy[0] + 0.05 * dy
+        ly = 0.2 * dy
+        hl = ly / 3.
+    xx = ax.get_xlim()
+    dx = xx[1] - xx[0]
+    arrow_params = { 'head_width': dx/20., 'head_length': hl, 'linewidth': 10 }
+    if (args.date and len(args.date) > 0):
+        arrowtimes = Time(args.date, format='iso', scale='utc')
+        arrowdates = arrowtimes.datetime
+        for i in xrange(0, len(arrowtimes)):
+            swapdirection = False
+            if (args.swap_direction and len(args.swap_direction) > 0):
+                if (args.date[i] in args.swap_direction):
+                    oty = ty
+                    oly = ly
+                    ohl = hl
+                    swapdirection = True
+                    if args.upside_down:
+                        ty = yy[1] - 0.05 * dy
+                        ly = -0.2 * dy
+                        hl = -ly / 3.
+                    else:
+                        ty = yy[0] + 0.05 * dy
+                        ly = 0.2 * dy
+                        hl = ly / 3.
+            ax.arrow(arrowdates[i], ty, 0, ly, color="forestgreen", **arrow_params)
+            if swapdirection == True:
+                ty = oty
+                ly = oly
+                hl = ohl
+    if (args.non_date and len(args.non_date) > 0):
+        arrowtimes = Time(args.non_date, format='iso', scale='utc')
+        arrowdates = arrowtimes.datetime
+        for i in xrange(0, len(arrowtimes)):
+            swapdirection = False
+            if (args.swap_direction and len(args.swap_direction) > 0):
+                if (args.non_date[i] in args.swap_direction):
+                    oty = ty
+                    oly = ly
+                    ohl = hl
+                    swapdirection = True
+                    if args.upside_down:
+                        ty = yy[1] - 0.05 * dy
+                        ly = -0.2 * dy
+                        hl = -ly / 3.
+                    else:
+                        ty = yy[0] + 0.05 * dy
+                        ly = 0.2 * dy
+                        hl = ly / 3.
+            ax.arrow(arrowdates[i], ty, 0, ly, color="red", **arrow_params)
+            if swapdirection == True:
+                ty = oty
+                ly = oly
+                hl = ohl
+    
     fig.set_size_inches(11.69, 8.27)
     if (not args.top_mjd):
-        plt.legend(bbox_to_anchor=(0., 1.01, 1., .102), loc=3, fontsize=15,
-                   ncol=len(args.freq), mode="expand", borderaxespad=0.)
+        ax.legend(bbox_to_anchor=(0., 1.01, 1., .102), loc=3, fontsize=15,
+                  ncol=len(args.freq), mode="expand", borderaxespad=0.)
     else:
         ax.legend(bbox_to_anchor=(0., 1.06, 1., .102), loc=3, fontsize=15,
                   ncol=len(args.freq), mode="expand", borderaxespad=0.)
@@ -184,6 +264,26 @@ def main(args):
         ftype = "png"
     fname = "%s_plot.%s" % (args.source, ftype)
     fig.savefig(fname, dpi=100, bbox_inches='tight')
+
+    # Output a file if asked to.
+    if 'output_file' in args:
+        # Sort the cache.
+        slist = zip(cache_mjd, cache_freq, cache_date, cache_band, cache_flux, cache_dflux)
+        slist.sort()
+        scache_date = [ c for a,b,c,d,e,f in slist ]
+        scache_mjd = [ a for a,b,c,d,e,f in slist ]
+        scache_band = [ d for a,b,c,d,e,f in slist ]
+        scache_freq = [ b for a,b,c,d,e,f in slist ]
+        scache_flux = [ e for a,b,c,d,e,f in slist ]
+        scache_dflux = [ f for a,b,c,d,e,f in slist ]
+        with open(args.output_file, "w") as fp:
+            fp.write("# Data for source: %s\n" % args.source)
+            fp.write("# Data extracted from file: %s\n" % args.file)
+            fp.write("# UTC Date, MJD, Band, Frequency (MHz), Flux Density (Jy), Uncertainty (Jy)\n")
+            for i in xrange(0, len(cache_band)):
+                fp.write("%.16s,%f,%s,%f,%f,%f\n" % (scache_date[i], scache_mjd[i], scache_band[i],
+                                                     scache_freq[i], scache_flux[i], scache_dflux[i]))
+        
 
 # Get the command line arguments if we're called as a script.
 if __name__ == "__main__":
@@ -210,6 +310,17 @@ if __name__ == "__main__":
                         help="display MJD on top x-axis")
     parser.add_argument("-p", "--save-png", action="store_true", default=False,
                         help="output a PNG rather than an EPS")
+    parser.add_argument("-d", "--date", action="append",
+                        help="add a green date arrow annotation yyyy-mm-dd")
+    parser.add_argument("-D", "--non-date", action="append",
+                        help="add a red date arrow annotation yyyy-mm-dd")
+    parser.add_argument("-U", "--upside-down", action="store_true", default=False,
+                        help="make any arrows upside down")
+    parser.add_argument("-R", "--swap-direction", action="append",
+                        help="swap direction of arrow at this date yyyy-mm-dd")
+    parser.add_argument("-O", "--output-file",
+                        help="the name of a text file to output with the computed flux densities")
+    
     args = parser.parse_args()
     
     main(args)
