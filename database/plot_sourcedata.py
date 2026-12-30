@@ -93,7 +93,8 @@ def main(args):
     matplotlib.rcParams.update({ 'font.size': 22 })
     
     fig, ax = plt.subplots()
-    ax2 = ax.twiny()
+    if (args.top_mjd):
+        ax2 = ax.twiny()
 
     symbols = [ "o", "^", "s", "D", "*", "h" ]
     colours = [ "blue", "green", "red", "orange", "magenta", "black" ]
@@ -142,12 +143,13 @@ def main(args):
                 # Skip ahead.
                 continue
             adtimes = dtimes.datetime
+            ajtimes = dtimes.jd - 2400000.5
             adtimes = np.delete(adtimes, remeps, 0)
-            atimes = np.delete(np.array(times), remeps, 0)
+            ajtimes = np.delete(ajtimes, remeps, 0)
             y = np.delete(y, remeps, 0)
             if (args.top_mjd):
                 # Make a top x-axis with MJD showing.
-                ax2.plot(atimes, y, symbols[e], markersize=8)
+                ax2.plot(ajtimes, y, symbols[e], color=colours[e], markersize=8)
                 #ax2.cla()
             if (args.plot_uncertainties):
                 yu = np.delete(uncertainties, remeps, 0)
@@ -249,6 +251,18 @@ def main(args):
                 ly = oly
                 hl = ohl
     
+=======
+
+    if (args.top_mjd):
+        xmg, ymg = ax2.margins()
+        ax2.margins(x=xmg + 0.05)
+        dms = Time(ax2.get_xlim(), format='mjd', scale='utc')
+        ax.set_xlim(dms.datetime)
+    else:
+        xmg, ymg = ax.margins()
+        ax.margins(x=xmg + 0.05)
+        
+>>>>>>> e2500c22492e1f079687a1abc8ac8af995ecc4f2
     fig.set_size_inches(11.69, 8.27)
     if (not args.top_mjd):
         ax.legend(bbox_to_anchor=(0., 1.01, 1., .102), loc=3, fontsize=15,
