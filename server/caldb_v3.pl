@@ -8,8 +8,104 @@ use Data::Dumper;
 use Astro::Time;
 use Astro::Coord;
 use JSON;
+use Fcntl qw(:flock O_RDWR O_CREAT);
 
 use strict; use warnings;
+
+# Rate-limiting configuration (sliding window per client IP).
+my $RATE_LIMIT_FILE    = '/var/www/vhosts/www.narrabri.atnf.csiro.au/writeable/cgi-bin/obstools/caldb_ratelimit.json';
+my $RATE_LIMIT_WINDOW  = 10;    # seconds
+my $RATE_LIMIT_MAX_REQ = 30;    # max requests per IP per window
+my $RATE_LIMIT_MAX_IPS = 2000;  # cap tracked IPs to bound state file size
+
+sub get_client_ip {
+    my $ip = '';
+    if ($ENV{'atnf_from_realvirtual'}) {
+        if (defined $ENV{'E_ATNF_Remote_IP'} && $ENV{'E_ATNF_Remote_IP'} ne '') {
+            $ip = $ENV{'E_ATNF_Remote_IP'};
+        } elsif (defined $ENV{'E_ATNF_Forwarded_For'} && $ENV{'E_ATNF_Forwarded_For'} ne '') {
+            ($ip) = split /\s*,\s*/, $ENV{'E_ATNF_Forwarded_For'};
+        }
+    }
+    if (!$ip && defined $ENV{'REMOTE_ADDR'}) {
+        $ip = $ENV{'REMOTE_ADDR'};
+    }
+    $ip =~ s/^\s+|\s+$//g;
+    # Only keep valid IPv4/IPv6 characters.
+    return ($ip =~ /\A[0-9a-fA-F:.]+\z/) ? $ip : '';
+}
+
+sub check_rate_limit {
+    my ($cgi) = @_;
+    my $ip = get_client_ip();
+    return 1 if (!$ip);
+    # Allowlist internal CSIRO/ATNF hosts (Apache flag or known subnets) and localhost.
+    return 1 if ($ENV{'atnf_local_computer'} || $ENV{'atnf_local_computers'});
+    return 1 if ($ip eq '127.0.0.1' || $ip eq '::1' || $ip =~ /\A(?:150\.229|130\.155)\./);
+
+    # Fail open if state file cannot be opened so rate-limiting never takes down the DB.
+    my $fh;
+    return 1 unless sysopen($fh, $RATE_LIMIT_FILE, O_RDWR | O_CREAT, 0600);
+    if (!flock($fh, LOCK_EX)) {
+        close($fh);
+        return 1;
+    }
+
+    my $now = time();
+    my $cutoff = $now - $RATE_LIMIT_WINDOW;
+    local $/;
+    my $raw = <$fh>;
+    my $state = {};
+    if (defined $raw && $raw ne '') {
+        my $decoded = eval { decode_json($raw) };
+        $state = $decoded if (!$@ && ref($decoded) eq 'HASH');
+    }
+
+    # Prune expired timestamps and empty IP buckets.
+    for my $k (keys %$state) {
+        if (ref($state->{$k}) ne 'ARRAY') {
+            delete $state->{$k};
+            next;
+        }
+        my @fresh = grep { $_ >= $cutoff } @{$state->{$k}};
+        if (@fresh) {
+            $state->{$k} = \@fresh;
+        } else {
+            delete $state->{$k};
+        }
+    }
+
+    # Enforce hard cap on tracked IPs by dropping oldest buckets if needed.
+    if (!exists $state->{$ip} && scalar(keys %$state) >= $RATE_LIMIT_MAX_IPS) {
+        my @by_age = sort { $state->{$a}[-1] <=> $state->{$b}[-1] } keys %$state;
+        my $drop = scalar(@by_age) - $RATE_LIMIT_MAX_IPS + 1;
+        delete $state->{$by_age[$_]} for (0 .. $drop - 1);
+    }
+
+    my $hits = $state->{$ip} || [];
+    my $allowed = (scalar(@$hits) < $RATE_LIMIT_MAX_REQ);
+    if ($allowed) {
+        push @$hits, $now;
+        $state->{$ip} = $hits;
+    }
+
+    seek($fh, 0, 0);
+    truncate($fh, 0);
+    print $fh encode_json($state);
+    close($fh);
+
+    if (!$allowed) {
+        print $cgi->header(
+            -status                      => '429 Too Many Requests',
+            -type                        => 'text/json',
+            -retry_after                 => $RATE_LIMIT_WINDOW,
+            -access_control_allow_origin => '*',
+        );
+        print encode_json({ error => 'Too many requests, please try again shortly.' });
+        exit 0;
+    }
+    return 1;
+}
 
 my $in = CGI->new;
 my %input = $in->Vars;
@@ -74,6 +170,7 @@ my $action = &sanitise_input($input{'action'});
 if (defined $input{'mode'}) {
     $mode = &sanitise_input($input{'mode'});
 }
+check_rate_limit($in);
 if (!$mode || $mode ne "cals") {
     print $in->header(-type => 'text/json',
 	-access_control_allow_origin => '*');
