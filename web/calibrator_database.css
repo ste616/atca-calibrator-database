@@ -362,6 +362,24 @@ h2#calibratorName { font-size: 1.5em; padding: 1em 0 0.3em 0.5em; clear: left; }
 .qualityWarn { color: #ffb81c; }
 .qualityBad { color: #e4002b; }
 
+.calRatingBadge {
+  display: inline-block;
+  margin-top: 2px;
+  padding: 1px 6px;
+  border-radius: 3px;
+  font-size: 0.78em;
+  font-weight: bold;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: #fff;
+  cursor: help;
+}
+.calRatingGood { background-color: #4f8a10; }
+.calRatingOk { background-color: #d48c00; }
+.calRatingBad { background-color: #c90024; }
+.calRatingUnknown { background-color: #6c757d; }
+.calRatingLowConf { opacity: 0.75; border: 1px dashed rgba(255, 255, 255, 0.8); }
+
 .halfButton { font-size: 1em; font-family: 'Varela Round', sans-serif; 
 	      width: 49%; margin-top: 0.2em; margin-bottom: 0; margin-right: 1%; 
 	      margin-left: 0; float: left; text-align: center;

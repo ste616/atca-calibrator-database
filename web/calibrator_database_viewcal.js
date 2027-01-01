@@ -599,6 +599,90 @@ require([ "dojo/store/Memory", "dijit/form/FilteringSelect", "atnf/base", "dojo/
 		return(data);
 	    };
 
+	    var classifierDetails = null;
+	    var classifierUvByBand = {};
+
+	    var updateClassifierBadges = function(bandFilter) {
+		if (typeof window.CalibratorClassifier === 'undefined' ||
+		    classifierDetails === null) {
+		    return;
+		}
+		var arrays = [ '6km', '1.5km', '750m', '375m' ];
+		var parrays = [ '6000', '1500', '750', '375' ];
+		var bands = bandFilter ? [ bandFilter ] : caldb.bands;
+		var labelMap = {
+		    'good': 'Good',
+		    'ok': 'OK',
+		    'bad': 'Bad',
+		    'unknown': 'N/A'
+		};
+		var classMap = {
+		    'good': 'calRatingGood',
+		    'ok': 'calRatingOk',
+		    'bad': 'calRatingBad',
+		    'unknown': 'calRatingUnknown'
+		};
+
+		for (var b = 0; b < bands.length; b++) {
+		    var band = bands[b];
+		    for (var i = 0; i < arrays.length; i++) {
+			var cellId = 'calibratorQuality' + parrays[i] + '-' + band;
+			var cell = dom.byId(cellId);
+			if (!cell) {
+			    continue;
+			}
+			var res;
+			try {
+			    res = window.CalibratorClassifier.classifyFromData(
+				pageOptions.source,
+				arrays[i],
+				band,
+				{
+				    'details': classifierDetails,
+				    'uv': classifierUvByBand
+				}
+			    );
+			} catch (err) {
+			    continue;
+			}
+			if (res.rating === 'unknown') {
+			    continue;
+			}
+			var badgeId = 'calRatingBadge' + parrays[i] + '-' + band;
+			var badge = dom.byId(badgeId);
+			if (!badge) {
+			    domConstruct.create('br', {}, cell);
+			    badge = domConstruct.create('span', { 'id': badgeId }, cell);
+			}
+			var cls = 'calRatingBadge ' + (classMap[res.rating] || 'calRatingUnknown');
+			if (res.confidence === 'low') {
+			    cls += ' calRatingLowConf';
+			}
+			domAttr.set(badge, 'class', cls);
+			var label = labelMap[res.rating] || res.rating;
+			if (res.confidence === 'low') {
+			    label += '*';
+			}
+			badge.textContent = label;
+			var tipLines = [
+			    'Rating: ' + (labelMap[res.rating] || res.rating) +
+				(res.score !== null ? ' (score ' + res.score + '/100)' : ''),
+			    'Confidence: ' + res.confidence
+			];
+			if (res.reasons && res.reasons.length > 0) {
+			    tipLines = tipLines.concat(res.reasons);
+			}
+			domAttr.set(badge, 'title', tipLines.join('\n'));
+			if (domClass.contains(cell, 'invisible')) {
+			    fx.fadeIn({
+				'node': cell,
+				'duration': 500
+			    }).play();
+			}
+		    }
+		}
+	    };
+
 	    var displayQuality = function(data) {
 		if (typeof data !== 'undefined' &&
 		    typeof data.source_name !== 'undefined') {
@@ -957,6 +1041,12 @@ require([ "dojo/store/Memory", "dijit/form/FilteringSelect", "atnf/base", "dojo/
 
 	    var uvPointsShown = false;
 	    var displayUvPoints = function(data) {
+		if (typeof data !== 'undefined' &&
+		    typeof data.frequency_band !== 'undefined' &&
+		    typeof data.uv_points !== 'undefined') {
+		    classifierUvByBand[data.frequency_band] = data;
+		    updateClassifierBadges(data.frequency_band);
+		}
 		// Plot the residual amplitudes as a function of uv distance.
 		if (typeof data !== 'undefined' &&
 		    typeof data.uv_points !== 'undefined' &&
@@ -1400,9 +1490,19 @@ require([ "dojo/store/Memory", "dijit/form/FilteringSelect", "atnf/base", "dojo/
 
 	    // Get the basic information straight away.
 	    caldb.getBasicInfo(pageOptions.source).then(showCalibratorSummary);
+	    var onDetailsForClassifier = function(data) {
+		classifierDetails = data;
+		updateClassifierBadges();
+	    };
 	    if (pageOptions.detailed === 'true') {
 		// Detailed information on the source.
-		caldb.allSourceDetails(pageOptions.source).then(displayDetailedInfo);
+		caldb.allSourceDetails(pageOptions.source).then(function(data) {
+		    displayDetailedInfo(data);
+		    onDetailsForClassifier(data);
+		});
+	    } else {
+		// Fetch full history once to compute per-band/array quality badges.
+		caldb.allSourceDetails(pageOptions.source).then(onDetailsForClassifier);
 	    }
 	    // And the flux models and defects are discovered by band.
 	    for (var i = 0; i < caldb.bands.length; i++) {
